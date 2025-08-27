@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Gyro Video Player</title>
+</head>
+<body>
+  <h2>Upload GVF File</h2>
+  <input type="file" id="gvfInput" accept=".gvf" />
+  <br><br>
+  <button id="enableGyro">Enable Gyroscope</button>
+  <br><br>
+  <video id="player" playsinline muted controls style="width:100%;max-width:600px;"></video>
+
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script>
+  async function loadGVFFile(file) {
+    const buf = await file.arrayBuffer();
+    const zip = await JSZip.loadAsync(buf);
+
+    const manifest = JSON.parse(await zip.file("manifest.json").async("string"));
+    const map = new Map();
+
+    for (const v of manifest.videos) {
+      const zf = zip.file(v.src);
+      if (!zf) continue;
+      const blob = await zf.async("blob");
+      const url = URL.createObjectURL(new Blob([blob], { type: v.mime || "video/mp4" }));
+      map.set(v.angle, url);
+    }
+
+    const player = document.getElementById("player");
+    const choose = (deg) => {
+      const angles = [...map.keys()].sort((a,b)=>a-b);
+      let best = angles[0], bestd = 999;
+      for (const a of angles) {
+        const d = Math.min(Math.abs(deg - a), 360 - Math.abs(deg - a));
+        if (d < bestd) { bestd = d; best = a; }
+      }
+      if (player.dataset.angle != best) {
+        const wasPlaying = !player.paused && !player.ended;
+        const t = player.currentTime;
+        player.src = map.get(best);
+        player.dataset.angle = best;
+        player.loop = !!manifest.loop;
+        player.autoplay = !!manifest.autoplay;
+        player.onloadedmetadata = () => {
+          try { player.currentTime = Math.min(t, player.duration || t); } catch {}
+          if (wasPlaying || manifest.autoplay) player.play().catch(()=>{});
+        };
+      }
+    };
+
+    // initial
+    choose(manifest.default_angle || 0);
+
+    // Gyroscope event listener
+    window.addEventListener("deviceorientation", (e) => {
+      const alpha = (e.alpha ?? 0);
+      choose(alpha);
+    });
+  }
+
+  // File input
+  document.getElementById("gvfInput").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (file) loadGVFFile(file);
+  });
+
+  // Gyro permission for iOS
+  document.getElementById("enableGyro").addEventListener("click", async () => {
+    if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+      try {
+        const response = await DeviceOrientationEvent.requestPermission();
+        if (response === "granted") {
+          alert("Gyroscope enabled ✅");
+        } else {
+          alert("Gyroscope permission denied ❌");
+        }
+      } catch (err) {
+        console.error("Gyro permission error:", err);
+      }
+    } else {
+      alert("Gyroscope API available ✅ (no permission required on this device)");
+    }
+  });
+  </script>
+</body>
+</html>
